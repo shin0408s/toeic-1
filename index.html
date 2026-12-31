@@ -12,11 +12,12 @@ progress{width:100%;accent-color:var(--sun)}
 button,label{font:inherit;padding:.9rem;border:2px solid var(--ink);border-radius:.6rem;background:none;color:inherit;cursor:pointer}
 .row{display:flex;gap:.8rem}.row>*{flex:1}.main{background:var(--sun);border-color:var(--sun);color:#173f5f}
 [hidden]{display:none!important}
+#choices{display:grid;gap:.6rem}#choices .right{background:#2e9e4f;border-color:#2e9e4f;color:#fff}#choices .wrong{background:#d64545;border-color:#d64545;color:#fff}button:disabled{cursor:default}
 </style></head><body>
 <div id="status"></div><progress id="bar"></progress>
 <main id="card"><div id="word"></div><button id="say">発音を聞く</button><div id="mean"></div></main>
-<button id="show" class="main">意味を見る</button>
-<div id="judge" class="row" hidden><button id="ng">まだ</button><button id="ok" class="main">覚えた</button></div>
+<div id="choices"></div>
+<button id="next" class="main" hidden>次の問題へ</button>
 <label>単語を追加（CSV: 英語,意味）<input id="file" type="file" accept=".csv,.txt" hidden></label>
 <script src="words.js"></script>
 <script>
@@ -34,25 +35,49 @@ function start(){
   }
   render();
 }
+let timer,ac;
+const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a};
 function render(){
+  clearTimeout(timer);
   const w=s.queue[0],done=s.total-s.queue.length;
   $('status').textContent=`今日の学習 ${done} / ${s.total}語`;
   $('bar').max=s.total||1;$('bar').value=done;
   $('word').textContent=w||'今日の分は完了です';
   $('mean').textContent=w?'':'また明日の朝に。';
-  $('show').hidden=$('say').hidden=!w;$('judge').hidden=true;
+  $('say').hidden=!w;$('next').hidden=true;$('choices').replaceChildren();
+  if(!w)return;
+  const others=shuffle([...new Set(Object.values(dict))].filter(m=>m!==dict[w])).slice(0,3);
+  for(const m of shuffle([dict[w],...others])){
+    const b=document.createElement('button');b.textContent=m;b.onclick=()=>answer(b,m);$('choices').append(b);
+  }
 }
-$('show').onclick=()=>{$('mean').textContent=dict[s.queue[0]];$('show').hidden=true;$('judge').hidden=false};
+function tone(ok){
+  try{
+    ac=ac||new(window.AudioContext||window.webkitAudioContext)();ac.resume();
+    (ok?[[784,0],[1175,.1]]:[[311,0],[233,.18]]).forEach(([f,t])=>{
+      const o=ac.createOscillator(),g=ac.createGain(),at=ac.currentTime+t;
+      o.type=ok?'sine':'triangle';o.frequency.value=f;
+      g.gain.setValueAtTime(.3,at);g.gain.exponentialRampToValueAtTime(.001,at+.35);
+      o.connect(g).connect(ac.destination);o.start(at);o.stop(at+.36);
+    });
+  }catch(e){}
+}
 $('say').onclick=()=>{const u=new SpeechSynthesisUtterance(s.queue[0]);u.lang='en-US';speechSynthesis.cancel();speechSynthesis.speak(u)};
-function answer(ok){
-  const w=s.queue.shift();
+function answer(btn,m){
+  const w=s.queue.shift(),ok=m===dict[w];
+  tone(ok);
+  for(const b of $('choices').children){b.disabled=true;if(b.textContent===dict[w])b.className='right'}
   if(ok){
     const box=s.missed[w]?0:Math.min((s.cards[w]?.box??-1)+1,GAP.length-1);
     s.cards[w]={box,due:date(GAP[box])};
-  }else{s.missed[w]=1;s.queue.splice(Math.min(10,s.queue.length),0,w)}
-  save();render();
+    $('mean').textContent='正解！';timer=setTimeout(render,900);
+  }else{
+    btn.className='wrong';s.missed[w]=1;s.queue.splice(Math.min(5,s.queue.length),0,w);
+    $('mean').textContent='残念…';$('next').hidden=false;
+  }
+  save();
 }
-$('ok').onclick=()=>answer(true);$('ng').onclick=()=>answer(false);
+$('next').onclick=render;
 $('file').onchange=async e=>{
   let n=0;
   for(const l of (await e.target.files[0].text()).split(/\r?\n/)){
